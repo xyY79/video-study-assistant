@@ -11,6 +11,7 @@
 默认模型 small；默认自动优先尝试 CUDA + float16，失败后回退 CPU int8。
 """
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -123,15 +124,21 @@ def transcribe_file(
         vad_filter=vad,
         initial_prompt=prompt,
     )
-    count = 0
-    with open(out, "w", encoding="utf-8") as f:
-        for seg in segments:
-            text = seg.text.strip()
-            if not text:
-                continue
-            f.write(f"[{fmt_ts(seg.start)}] {text}\n")
-            count += 1
-    print(f"[transcribe] done: {out.name} ({count} lines)", flush=True)
+    rows = []
+    for seg in segments:
+        text = seg.text.strip()
+        if text:
+            rows.append(dict(text=text, start_ms=round(seg.start*1000), end_ms=round(seg.end*1000), speaker=None))
+    if not rows:
+        raise ValueError("No speech recognized")
+    with out.open("x", encoding="utf-8") as f:
+        if out.suffix.lower() == ".json":
+            json.dump(rows, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        else:
+            for row in rows:
+                f.write(f"[{fmt_ts(row['start_ms']/1000)}] {row['text']}\n")
+    print(f"[transcribe] done: {out.name} ({len(rows)} lines)", flush=True)
 
 
 def main():
@@ -184,10 +191,12 @@ def main():
     )
 
     out_arg = Path(args.out) if args.out else None
+    if len(targets) > 1 and out_arg and out_arg.suffix and not out_arg.is_dir():
+        ap.error("Multiple inputs require an output directory")
     for t in targets:
         if out_arg is None:
             out = t.with_suffix(".txt")
-        elif out_arg.suffix:
+        elif out_arg.suffix and not out_arg.is_dir():
             out = out_arg
         else:
             out_arg.mkdir(parents=True, exist_ok=True)

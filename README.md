@@ -1,112 +1,33 @@
-# 视频转文字学习助手
+# Video Study Assistant V1.2 — raw acquisition
 
-当前版本：**V1.1**（2026-11-23）
+Independent V1 maintenance line based on V1.1, not a continuation of V2.1. V2.1 remains on `main` and `v2-knowledge-refinement`. This branch deliberately removes all agent-based editing, semantic review, summarization, learning aids and content selection. It imports only the deterministic ASR and comment adapters from V2.
 
-这是一个面向 Codex/ChatGPT Skills 的视频学习整理工具。它把本地课程、讲座或 B 站视频/合集转换成可通读的逐集讲稿，并进一步生成综合学习报告。
+## Installation (Windows)
 
-## 能做什么
+Use Python 3.10+ and an existing authorized environment; install requirements with `python -m pip install -r requirements.txt` if approved. Put FFmpeg on PATH for FunASR and online processing. Model weights may download on first use; configure and cache them before unattended runs. The default `large-v3` favors ASR quality, not LLM cost; explicitly select `--model small` on resource-limited machines. `--device auto` tries GPU, then CPU; `--device cuda` is strict in the unified pipeline. No paid LLM or cloud ASR is called.
 
-- 本地视频或视频文件夹：语音转写、保留时间戳、整理成逐集 Markdown 讲稿。
-- B 站视频或合集：解析分 P、下载、转写；按需抓取热评和评论区，形成“主讲人观点 + 评论区讨论”的综合报告。
-- 系列完成后：在用户明确批准的前提下，把全集讲稿转换为可导入微信读书的 EPUB3。
+Optional pinned FunASR and Bilibili comment checkouts are documented in [references/integrations.md](references/integrations.md). Configure once using environment variables `VIDEO_ASR_REPO`, `VIDEO_ASR_PYTHON`, `VIDEO_BILI_REPO` or CLI flags. The upstream ASR is invoked with `--phase1-only`.
 
-本仓库中的 `SKILL.md` 是技能的工作流说明；`scripts/` 提供实际执行转写和 Markdown→EPUB 的 Python 脚本。
-
-## 目录
-
-```text
-.
-├── SKILL.md
-├── agents/
-│   └── openai.yaml
-├── scripts/
-│   ├── transcribe.py
-│   └── md_to_epub.py
-├── requirements.txt
-└── .gitignore
-```
-
-## 安装依赖
-
-建议使用 Python 3.10 或更高版本，并在虚拟环境中安装：
+## Run one command
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+python scripts/raw_pipeline.py "D:/videos/lecture.mp4" --out "D:/output/lecture"
+python scripts/raw_pipeline.py "D:/videos/course" --out "D:/output/course" --model large-v3
+python scripts/raw_pipeline.py "D:/videos/existing.txt" --out "D:/output/existing"
+python scripts/raw_pipeline.py "https://www.bilibili.com/video/BVxxxxxxxxxx" --out "D:/output/bili" --comments
 ```
 
-如果要处理 B 站内容，还需要在系统中准备：
+Replace the example BV. `--comments` is opt-in and requires the configured pinned comment checkout. Use `--reuse-sidecars` for a verified matching same-stem transcript beside a local media file (priority JSON/TXT/MD/SRT/VTT); otherwise provide the existing transcript explicitly. A mixed input folder processes media only; a folder with only transcripts processes those. Output must be outside the input folder. A Bilibili URL with an explicit `p=` selects that page; otherwise enumerate the collection as reported by yt-dlp. Ambiguous/unavailable entries block enumeration rather than silently renumber or omit them. Distinguish page numbers within a single BV from collection order across BVs. No duration-based exclusion of suspected placeholders.
 
-- `yt-dlp`
-- `ffmpeg`
+## Output and resume
 
-首次使用 `faster-whisper` 时，模型可能需要下载；之后可以复用本地模型缓存。
+- Per item: `底稿-第N集-Title-0001.md` and `raw/0001.json`. Raw JSON contains source identity, backend, original transcript text, start/end milliseconds where available, and speaker where available. The Markdown is a deterministic rendering, not a cleaned lecture. Existing plain text may not contain end timestamps or speakers.
+- `comments/BV....json`: optional raw sampled comments, deduplicated by ID; coverage and errors retained; not an exhaustive collection. No comment quality judgment. Partial/unavailable comments do not block transcripts. A cached partial sample is preserved; use a new output folder for fresh collection.
+- `manifest.json`, `status-*.json`, `pipeline.log`, `.work/`: internal evidence, frozen sources, cached download data. Only one compact status line goes to the agent. Media is not auto-deleted. Run again with the same source and output to reuse completed artifacts or retry failed items. Existing artifacts are never replaced; changed input or conflicts require a new output folder. If interrupted, verify no process owns `.running` before removing that lock. Use a filesystem supporting hard links (e.g. NTFS or ext4); otherwise publishing fails without replacing files.
+- Provided subtitles are preferred for the selected language (not automatic_captions). Parseability and an end-time coverage heuristic (80% when duration is known) are mechanical checks, not proof of human authorship, completeness or correctness. If unusable, local ASR is used. Online media acquisition uses `bestaudio/best` to minimize bandwidth. Cached verified audio is reused on retry.
 
-如果本机有兼容的 NVIDIA GPU，V1.1 会优先使用 CUDA + `float16` 转写；CUDA 初始化失败时自动回退到 CPU `int8`。不需要 GPU 时可以显式使用 `--device cpu`。
+The optional inherited `scripts/md_to_epub.py` utility is separate from this pipeline and must only be run on an explicitly selected Markdown file. No semantic processing is included in V1.2.
 
-## 单独运行转写脚本
+## Verification
 
-处理单个视频或音频：
-
-```powershell
-python scripts/transcribe.py "D:\videos\lecture.mp4" --out "D:\videos\lecture.txt"
-```
-
-处理一个文件夹中的视频：
-
-```powershell
-python scripts/transcribe.py "D:\videos\course" --out "D:\videos\course\transcripts"
-```
-
-默认使用中文、`small` 模型，并自动优先尝试 CUDA `float16`；不可用时回退到 CPU `int8`。输出形如下面的带时间戳文本：
-
-```text
-[00:00:12.340] 这里是转写内容。
-```
-
-可以通过 `--model tiny|base|small|medium|large-v3` 选择模型，通过 `--lang` 指定语言。视频较多时建议逐个顺序处理；若回退到 CPU，转写通常会成为长任务。
-
-V1.1 新增设备选项：
-
-```powershell
-# 默认：优先 CUDA，失败回退 CPU
-python scripts/transcribe.py "D:\videos\course" --out "D:\videos\course\transcripts" --device auto
-
-# 强制使用 GPU；CUDA 初始化失败时直接报错
-python scripts/transcribe.py "D:\videos\course" --device cuda --no-gpu-fallback
-
-# 强制使用 CPU int8
-python scripts/transcribe.py "D:\videos\course" --device cpu
-```
-
-GPU 策略是“充分利用明确空闲的 GPU，但不强制追求 100% 利用率”。Whisper 的逐段/逐 token 解码会受到音频解码、VAD、磁盘 I/O 和批处理方式影响；多集任务默认逐个文件顺序处理，避免显存峰值和系统争用。GPU 转写仍会占用少量 CPU、内存和磁盘 I/O。
-
-## Markdown 转 EPUB
-
-准备好按集数合并的全集讲稿 Markdown 后：
-
-```powershell
-python scripts/md_to_epub.py "D:\course\课程-全集讲稿.md"
-```
-
-脚本按一级标题 `# ...` 分章，生成带可点击目录的 EPUB3。只有在整个系列讲稿完成并获得用户明确批准后，才应执行这一步。
-
-## 作为 Codex Skill 使用
-
-将本仓库作为技能目录安装或复制到 Codex 的 skills 目录后，技能会在用户提供以下内容时触发：
-
-- 本地视频文件或视频文件夹，并要求转文字、整理讲稿或总结；
-- B 站视频/合集链接，并要求下载、转写或生成观点报告；
-- 要求把讲稿整理为适合学习、精读或研究的 Markdown 材料。
-
-完整的入口规则、文件命名、清理策略和 EPUB 审批要求见 [`SKILL.md`](SKILL.md)。
-
-## 重要说明
-
-- 本地视频默认不删除。
-- B 站在线内容处理完成后，默认删除本次下载的视频和临时文件，只保留文字交付物及评论区溯源文本。
-- 删除前必须精确核对路径，不能使用宽泛的递归删除。
-- 评论区内容只作为补充材料，不应自动视为事实或替代主讲内容。
-- V1.1 默认优先使用可用 NVIDIA GPU；CUDA 不可用时自动回退 CPU int8。
-- 本项目不包含任何视频、模型权重、下载缓存或用户个人材料。
+`python -m unittest discover -s tests -v` exercises local raw conversion, exact preservation, collision guards, resume, mocked download/subtitle/ASR and optional comment behavior. Real Bilibili access, GPU inference, and Windows installation require environment-specific smoke testing. Do not treat mocks as evidence of actual ASR accuracy, network access, or token billing.
